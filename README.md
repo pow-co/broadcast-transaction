@@ -1,23 +1,111 @@
-# broadcast-transaction
+<p align="center">
+  <img src="docs/banner.svg" alt="broadcast-transaction: send a raw Bitcoin SV transaction, get its txid back" width="100%">
+</p>
 
-```
-npx broadcast-transaction $TXHEX
+<p align="center">
+  <a href="https://github.com/pow-co/broadcast-transaction/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/pow-co/broadcast-transaction/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://www.npmjs.com/package/broadcast-transaction"><img alt="npm" src="https://img.shields.io/npm/v/broadcast-transaction?color=f59e0b"></a>
+  <img alt="Node 18+" src="https://img.shields.io/badge/node-%3E%3D18-334155">
+  <img alt="TypeScript" src="https://img.shields.io/badge/types-included-3178c6">
+  <img alt="Zero runtime dependencies" src="https://img.shields.io/badge/dependencies-0-16a34a">
+  <a href="LICENSE"><img alt="ISC license" src="https://img.shields.io/badge/license-ISC-64748b"></a>
+</p>
+
+**broadcast-transaction** sends a signed, raw Bitcoin SV transaction to the network and gives you back its txid. Use it from the command line, or as a one-function library in Node.
+
+It talks to the [WhatsOnChain](https://whatsonchain.com) API, has no runtime dependencies, and ships its own TypeScript types.
+
+## Quick start
+
+```sh
+npx broadcast-transaction 0100000001e43c...00000000
+# 1f2e3d...  (the txid)
 ```
 
-```
+## Command line
+
+```sh
 npm install -g broadcast-transaction
 
-broadcast-transaction $TX_HEX
+broadcast-transaction <transaction-hex>             # broadcast to mainnet, print the txid
+broadcast-transaction --network test <hex>          # testnet (or stn)
+cat signed.hex | broadcast-transaction              # read the hex from stdin
 ```
 
-```
+| Option | Default | What it does |
+| --- | --- | --- |
+| `-n`, `--network <main\|test\|stn>` | `main`, or `$BSV_NETWORK` | Network to broadcast to |
+| `-k`, `--api-key <key>` | `$WOC_API_KEY` | WhatsOnChain API key, for higher rate limits |
+| `-h`, `--help` | | Show usage |
+
+The txid goes to stdout and errors go to stderr, so it composes in scripts. Exit codes: `0` broadcast, `1` rejected or bad hex, `2` bad arguments.
+
+## In code
+
+```ts
 import broadcastTransaction from 'broadcast-transaction'
-
-const hex =
-'0100000001e43ce779cb52dae32594cfea460d4bf34020a17f1d8526dfd7c98ed96d1d944f050000006b483045022100e63467580428cde8f70aace3ed16e42ca4c828d343a7d185b7031114c2084b560220715668d3247993a4216187ace17566c27f769658b3255890a9777df54850cb3a412102f66ace13fa8d4788b4515b02502f95413fd3288067b03d3e7c75484d25961604ffffffff031873010000000000ad08626f6f7374706f7775040000000020c7cafb2f297a1b96eab84e21e51e54f5c8408c02b3e0ad2c5a8e5721f7c128af04f8cf071e00044fe478fe007e7c557a766b7e52796b557a8254887e557a8258887e7c7eaa7c6b7e7e7c8254887e6c7e7c8254887eaa01007e816c825488537f7681530121a5696b768100a0691d00000000000000000000000000000000000000000000000000000000007e6c539458959901007e819f6976a96c88ac00000000000000003d006a076f6e636861696e223138705051696775376a3639696f4463554739644143453169414e396e43666f7772036a6f620b7b22696e646578223a307df4dd0100000000001976a914fd7bd7e8a4cfbb6532bd4fca0d402ec0906a4c2d88ac00000000'
+// or: const broadcastTransaction = require('broadcast-transaction')
 
 const txid = await broadcastTransaction(hex)
 
-console.log({ txid })
-
+// Options are all optional.
+await broadcastTransaction(hex, {
+  network: 'test',              // 'main' | 'test' | 'stn'
+  apiKey: process.env.WOC_API_KEY,
+  baseUrl: 'https://api.whatsonchain.com/v1/bsv', // point at a proxy or mirror
+  fetch: myFetch,               // inject fetch (tests, custom agents)
+})
 ```
+
+Helpers come along on the same import:
+
+```ts
+broadcastTransaction.txidFromHex(hex)      // the txid, computed locally (double SHA-256, byte-reversed)
+broadcastTransaction.isTransactionHex(hex) // true for a non-empty, even-length hex string
+```
+
+### Errors
+
+Every failure is a `BroadcastError`, with the node's reason in the message:
+
+```ts
+try {
+  await broadcastTransaction(hex)
+} catch (error) {
+  if (error instanceof broadcastTransaction.BroadcastError) {
+    console.error(error.message) // "Broadcast rejected (HTTP 400): unexpected response code 500: 258: txn-mempool-conflict"
+    console.error(error.status)  // 400 (undefined for bad hex or a network failure)
+  }
+}
+```
+
+Malformed hex is rejected before any request is made.
+
+## How it works
+
+1. Checks that the input is hex and computes its txid locally.
+2. `POST`s `{ "txhex": "<hex>" }` to `https://api.whatsonchain.com/v1/bsv/<network>/tx/raw`.
+3. Returns the txid the API answers with, or the locally computed one if the answer has none.
+
+## Upgrading from 0.4
+
+0.5 is a TypeScript rewrite. The call you already make, `broadcastTransaction(hex)`, works the same. What changed:
+
+- `run-sdk` is gone, so the install is a few kilobytes instead of a large bundle. The backend is still WhatsOnChain.
+- The CLI exits non-zero when a broadcast fails (0.4 printed the error and exited `0`), and it can read from stdin.
+- New options (`network`, `apiKey`, `baseUrl`, `fetch`), types, and the `txidFromHex` and `isTransactionHex` helpers.
+
+## Development
+
+```sh
+npm ci
+npm run typecheck      # tsc, source and tests
+npm test               # builds, then runs the Vitest suite (no network)
+npm run test:coverage  # same, with a coverage floor
+```
+
+Source is in `src/` (`broadcast.ts` the library, `cli.ts` the command, `index.ts` the package entry), and tests are in `test/`. CI runs the tests on Node 22 and 24 and installs the packed tarball on Node 18 to 24 on every push and pull request.
+
+## License
+
+[ISC](LICENSE)
